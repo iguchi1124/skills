@@ -4,3 +4,7 @@ description: Reference for developing Ruby on Rails applications. Use whenever w
 ---
 
 # Rails
+
+## Database
+
+Avoid implementations that depend on features specific to the RDBMS in use, such as vendor-specific SQL syntax, functions, column types, or index types. Prefer what Active Record or standard SQL can express, so that the application is not tied to one database. Where no reasonable portable alternative exists, use the RDBMS-specific feature and point out the dependency.
