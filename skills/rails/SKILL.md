@@ -15,10 +15,10 @@ Do not call an external API inside an Active Record transaction. While the reque
 
 - Decide where an API call goes by whether its result is written to the database.
   - A call that only reads: make it before the transaction opens.
-  - A call whose result is not needed, such as a notification or a sync: make it after the commit, in a job. Make the job enqueue only once the transaction commits by setting `enqueue_after_transaction_commit` on the job class (`true` from Rails 8.0, `:always` in 7.2).
+  - A call whose result is not needed, such as a notification or a sync: make it after the commit, in a job.
   - A call whose result is needed, such as a payment or obtaining an external ID: split the work into three steps. Record the attempt as pending and commit, call the API with an idempotency key, then record the result and commit.
 - The API call can succeed and the write that follows it can fail, so reconcile the records left pending against the API in a job.
-- Do not call an API or enqueue a job in `after_save`, `after_create`, or any other callback that runs inside the transaction. Prefer an explicit call after the commit, from the object that carries out the use case, so that saving a model has no hidden side effect. Where a callback is used, make it `after_commit`. In code that cannot know whether its caller opened a transaction, use `ActiveRecord.after_all_transactions_commit` (Rails 7.2 or later).
+- Do not call an API or enqueue a job in `after_save`, `after_create`, or any other callback that runs inside the transaction. Prefer an explicit call after the commit, from the object that carries out the use case, so that saving a model has no hidden side effect. Where a callback is used, make it `after_commit`.
 - Let one place own the transaction: the object that carries out the use case opens it, and the methods it calls do not open their own. In a nested transaction, an `ActiveRecord::Rollback` raised in the inner block is swallowed there and the outer transaction still commits. Do not wrap a whole request in a transaction with `around_action` either, because rendering and API calls end up inside it.
 - Inside the block, use methods that raise, such as `save!` and `update!`, and do not rescue an exception there and carry on.
 - Give every API call a timeout, and give a call that changes something an idempotency key, so that a retry with the same key does not run it twice. Leave retries to the job.
