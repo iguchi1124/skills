@@ -9,6 +9,43 @@ description: Reference for developing Ruby on Rails applications. Use whenever w
 
 Avoid implementations that depend on features specific to the RDBMS in use, such as vendor-specific SQL syntax, functions, column types, or index types. Prefer what Active Record or standard SQL can express, so that the application is not tied to one database. Where no reasonable portable alternative exists, use the RDBMS-specific feature and point out the dependency.
 
+## Transactions
+
+Do not call an external API inside an Active Record transaction. While the request waits, the transaction holds a database connection and its row locks; a rollback cannot undo what the API already did; and the other side may act on data that is not committed yet. Keep a transaction short and put only database reads and writes inside it. HTTP requests, mail delivery, job enqueuing, and writes to files or the cache belong outside.
+
+- Decide where an API call goes by whether its result is written to the database.
+  - A call that only reads: make it before the transaction opens.
+  - A call whose result is not needed, such as a notification or a sync: make it after the commit, in a job. Make the job enqueue only once the transaction commits by setting `enqueue_after_transaction_commit` on the job class (`true` from Rails 8.0, `:always` in 7.2).
+  - A call whose result is needed, such as a payment or obtaining an external ID: split the work into three steps. Record the attempt as pending and commit, call the API with an idempotency key, then record the result and commit.
+- The API call can succeed and the write that follows it can fail, so reconcile the records left pending against the API in a job.
+- Do not call an API or enqueue a job in `after_save`, `after_create`, or any other callback that runs inside the transaction. Prefer an explicit call after the commit, from the object that carries out the use case, so that saving a model has no hidden side effect. Where a callback is used, make it `after_commit`. In code that cannot know whether its caller opened a transaction, use `ActiveRecord.after_all_transactions_commit` (Rails 7.2 or later).
+- Let one place own the transaction: the object that carries out the use case opens it, and the methods it calls do not open their own. In a nested transaction, an `ActiveRecord::Rollback` raised in the inner block is swallowed there and the outer transaction still commits. Do not wrap a whole request in a transaction with `around_action` either, because rendering and API calls end up inside it.
+- Inside the block, use methods that raise, such as `save!` and `update!`, and do not rescue an exception there and carry on.
+- Give every API call a timeout, and give a call that changes something an idempotency key, so that a retry with the same key does not run it twice. Leave retries to the job.
+
+```ruby
+class PayOrder
+  def initialize(order)
+    @order = order
+  end
+
+  def call
+    payment = order.payments.create!(status: :pending, idempotency_key: SecureRandom.uuid)
+
+    result = PaymentGateway.charge(amount: order.total, idempotency_key: payment.idempotency_key)
+
+    ApplicationRecord.transaction do
+      payment.update!(status: :succeeded, external_id: result.id)
+      order.update!(status: :paid)
+    end
+  end
+
+  private
+
+  attr_reader :order
+end
+```
+
 ## Strong parameters
 
 Use strong parameters to check only the shape of the input: which keys are present, how they nest, and which attributes are allowed. They cannot check values, so put format, range, consistency, and business rules in the model or in a dedicated object that receives the parameters, and keep database constraints as the last line of defense. Answer a malformed request with 400 and an invalid value with 422.
