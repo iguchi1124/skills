@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "iguchi1124-skills",
+  "version": "0.1.0",
+  "description": "Personal agent skills.",
+  "author": {
+    "name": "Shota Iguchi"
+  },
+  "repository": "https://github.com/iguchi1124/skills"
+}
