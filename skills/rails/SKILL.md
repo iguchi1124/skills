@@ -46,6 +46,45 @@ class PayOrder
 end
 ```
 
+## Row locks
+
+Lock a row only when the lock is worth its cost. A row lock makes every transaction that writes to or locks the same row wait in line, each waiting transaction keeps holding a database connection and a thread, and locking more than one row brings the risk of a deadlock. Whether plain reads wait as well depends on the RDBMS. Weigh that cost against what a conflict would do without the lock: how much harm a wrong result does, whether it can be put right afterwards, and how often two writes really collide. Reach for a lock last, after these alternatives:
+
+- When one `UPDATE` statement can express the change, use an atomic or conditional update and no lock: `update_counters`, or `where(status: :pending).update_all(...)` followed by a check of the number of rows updated. `update_all` skips validations and callbacks; when the change needs them, use a row lock and `update!` instead.
+- To keep a duplicate from existing, use a unique constraint. A lock cannot protect a row that does not exist yet.
+- For edits by people that collide across requests, use optimistic locking with `lock_version`. A row lock cannot span requests.
+
+Consider a row lock only when the code must read the current values, decide on them, and then write with more than one statement or to more than one row. That shape alone does not make the lock worth it. It is worth it when a conflict would leave a result that is wrong and hard to put right, such as checking a balance, withdrawing from it, and recording the withdrawal. It is not worth it when writes rarely collide and a stale result is corrected by saving again, such as a save from an administration screen that a few people use; take no lock there. A project's decision not to lock in such a place applies this rule and does not conflict with it.
+
+When a lock is used:
+
+- Take it with `with_lock` and decide on the values read after the lock is held. `with_lock` opens a transaction, locks the row, and reloads it; a decision made on values read before the lock defeats the lock.
+- Lock one record found by its primary key. Lock the parent that owns the data, such as the order, not each child row, and do not lock the result of a range query.
+- Do not lock a row that many requests update, such as a shared total. Update it atomically instead.
+- When more than one record must be locked, fix the order, for example parent before child and ascending ID among records of one kind.
+- Keep the locked section short. As in any transaction, no external API call or job enqueuing belongs inside it.
+- Do not retry in place on `ActiveRecord::Deadlocked` or `ActiveRecord::LockWaitTimeout`. Let the whole transaction roll back, and leave the retry to the job or answer the request with 409 or 503.
+- Call `lock` and `with_lock` without arguments. Clauses such as `SKIP LOCKED`, `NOWAIT`, and `FOR SHARE`, and advisory locks, are specific to the RDBMS, so the rule under Database applies to them.
+- Do not rely on the isolation level to prevent a conflict. Its default differs between RDBMSs, so prevent the conflict explicitly with a conditional update, a constraint, or a lock.
+
+One statement can express the change, so a conditional update is used and no lock:
+
+```ruby
+updated = Order.where(id: order.id, status: :pending).update_all(status: :paid, updated_at: Time.current)
+raise AlreadyPaid if updated.zero?
+```
+
+The code reads, decides, and writes twice, and a wrong balance cannot be put right afterwards, so a row lock is used:
+
+```ruby
+account.with_lock do
+  raise InsufficientBalance if account.balance < amount
+
+  account.update!(balance: account.balance - amount)
+  account.withdrawals.create!(amount: amount)
+end
+```
+
 ## Strong parameters
 
 Use strong parameters to check only the shape of the input: which keys are present, how they nest, and which attributes are allowed. They cannot check values, so put format, range, consistency, and business rules in the model or in a dedicated object that receives the parameters, and keep database constraints as the last line of defense. Answer a malformed request with 400 and an invalid value with 422.
