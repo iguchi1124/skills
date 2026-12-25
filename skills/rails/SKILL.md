@@ -85,6 +85,38 @@ account.with_lock do
 end
 ```
 
+## HTTP API
+
+Design an HTTP API around resources, as a RESTful API. Express reading, listing, creating, updating, and deleting with a URL that names the resource and the HTTP method that means that operation; in Rails, that is `resources` and the standard controller actions. Follow RFC 9110 for what a method, status code, header, or media type means, including which methods are safe and which are idempotent, and RFC 9205 for building an API on HTTP. Do not give an existing part of HTTP a meaning of your own.
+
+### Custom actions
+
+When a business operation does not fit the standard operations naturally, a custom action with `POST` or `QUERY` is allowed. Choose the method by what the operation does, not by its name.
+
+- `POST`: an operation that cannot be treated as a safe query, such as one that changes state. Examples are cancelling an order and confirming a verification.
+- `QUERY`: a safe and idempotent query or computation that takes its conditions or input in the request body, such as previewing an order without changing anything. Its meaning follows RFC 10008.
+
+An action on one resource has the URL `/{resources}/{id}/{action}`, which is a member route:
+
+```ruby
+resources :orders do
+  member do
+    post :cancel   # POST /orders/:id/cancel
+    query :preview # QUERY /orders/:id/preview
+  end
+end
+```
+
+The `query` route helper exists from Rails 8.2, and an older app rejects the QUERY method. Where the app cannot route QUERY, point that out instead of silently choosing another method.
+
+- Name the action with a short verb whose business intent is clear, such as `cancel`, `verify`, or `preview`.
+- Do not redefine ordinary CRUD as actions named `get`, `create`, `update`, or `delete`.
+- Do not use `GET` or `QUERY` for an operation in which the client asks for a change of state. A `verify` that stores the verified state or consumes a token is a `POST`.
+- Make sure a `QUERY` action really is safe and idempotent. Incidental work such as access logging does not count against safety, and idempotent does not mean that the response stays the same as time passes or the data changes.
+- Define for each action the states in which it can run, the state it leaves, its side effects, its input, its output, and its errors, in the API specification.
+- Define what happens when the action is run again. Do not assume from `POST` that it is idempotent or safe to retry.
+- When the operation's own history or progress has to be managed, consider modelling it as a resource of its own instead.
+
 ## Strong parameters
 
 Use strong parameters to check only the shape of the input: which keys are present, how they nest, and which attributes are allowed. They cannot check values, so put format, range, consistency, and business rules in the model or in a dedicated object that receives the parameters, and keep database constraints as the last line of defense. Answer a malformed request with 400 and an invalid value with 422.
