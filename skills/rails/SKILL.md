@@ -85,6 +85,68 @@ account.with_lock do
 end
 ```
 
+## Callbacks
+
+Use an Active Record callback only for work that puts the record's own data in order. A callback runs implicitly on every save, so it may hold only what should happen no matter who saves the record and by which path, the console, seeds, test factories, data migrations, and administration screens included. Work that belongs to one operation goes in the object that carries out that operation, as an explicit call.
+
+These suit a callback. Where a declarative feature does the same job, prefer it to a hand-written callback.
+
+- Normalizing the record's own attributes: `normalizes` (Rails 7.1 or later), otherwise `before_validation`.
+- Deriving a value from the record's own attributes, such as a subtotal: `before_save`.
+- Default values: a database default or `attribute :name, default:`, not `after_initialize`.
+- Keeping associations in step: options such as `dependent:`, `counter_cache:`, and `touch:`.
+- Synchronizing derived data kept elsewhere, such as a search index or a cache: an `after_commit` callback that only enqueues a job.
+
+These do not:
+
+- Side effects outside the database, such as mail, external API calls, broadcasts, and job enqueuing other than the case above.
+- Creating or updating records of other models, such as a notification.
+- Business flow and state transitions, such as what follows the publishing of an article.
+- Work that needs an `if:` condition to tell one context from another, or a flag attribute to skip it. Needing either shows that the work does not belong on every save.
+
+When a callback is written:
+
+- Do not rely on it to guarantee an invariant. `update_all`, `update_columns`, `insert_all`, `delete_all`, `update_counters`, and similar methods skip callbacks, and so does the conditional update that Row locks recommends. Put a condition that must always hold in a database constraint.
+- For the same reason, write a record that must not have gaps, such as an audit log, as an explicit call and not as a callback.
+- Express a condition that stops a save as a validation. `throw :abort` in a `before_` callback leaves no error message, so the caller cannot tell why the save failed.
+- Do not save the record inside its own callbacks. Set attributes in `before_save`, and do not call `update` in `after_save`.
+- Register the callback by method name and make the method private. Do not pass a long block or lambda.
+- Do not use `after_initialize` or `after_find`. They run for every record loaded and slow down every list.
+- Put a callback that several models share in an `ActiveSupport::Concern` module, as Shared code says.
+
+A value derived from the record's own attributes is set in a callback:
+
+```ruby
+class OrderItem < ApplicationRecord
+  before_save :set_subtotal
+
+  private
+
+  def set_subtotal
+    self.subtotal = unit_price * quantity
+  end
+end
+```
+
+Work that belongs to one operation is an explicit call in the object that carries it out:
+
+```ruby
+class PublishArticle
+  def initialize(article)
+    @article = article
+  end
+
+  def call
+    article.update!(status: :published, published_at: Time.current)
+    ArticleMailer.published(article).deliver_later
+  end
+
+  private
+
+  attr_reader :article
+end
+```
+
 ## HTTP API
 
 Design an HTTP API around resources, as a RESTful API. Express reading, listing, creating, updating, and deleting with a URL that names the resource and the HTTP method that means that operation; in Rails, that is `resources` and the standard controller actions. Follow RFC 9110 for what a method, status code, header, or media type means, including which methods are safe and which are idempotent, and RFC 9205 for building an API on HTTP. Do not give an existing part of HTTP a meaning of your own.
